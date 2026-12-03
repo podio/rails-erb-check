@@ -9,10 +9,11 @@ module RailsErbCheck
   # ActionView::Template::Handlers::ERB, which only compiles ERB source to
   # Ruby and does not execute it. Compiling to Ruby and checking the result
   # with RubyVM::InstructionSequence.compile catches the same ERB syntax
-  # errors without needing a running view context.
+  # errors without needing a running view context. Match Rails' method
+  # context so layout yield expressions are valid.
   def self.syntax_error(source)
     ruby_src = ActionView::Template::Handlers::ERB::Erubi.new(source).src
-    RubyVM::InstructionSequence.compile(ruby_src)
+    RubyVM::InstructionSequence.compile("def __rails_erb_check_template__\n#{ruby_src}\nend")
     nil
   rescue SyntaxError => ex
     ex
