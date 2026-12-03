@@ -1,19 +1,34 @@
 require 'action_view'
 require 'pathname'
+require 'ripper'
+require 'jruby' if defined?(JRUBY_VERSION)
 
 module RailsErbCheck
   require 'rails-erb-check/railtie' if defined?(Rails::Railtie)
 
-  # ActionView dropped the ActionView::Template::Handlers::Erubis handler
-  # (it executed templates via #result) in favor of the Erubi-based
-  # ActionView::Template::Handlers::ERB, which only compiles ERB source to
-  # Ruby and does not execute it. Compiling to Ruby and checking the result
-  # with RubyVM::InstructionSequence.compile catches the same ERB syntax
-  # errors without needing a running view context. Match Rails' method
-  # context so layout yield expressions are valid.
+  class SyntaxParser < Ripper
+    def on_parse_error(message, *)
+      raise SyntaxError, "#{filename}:#{lineno}: #{message}"
+    end
+    alias compile_error on_parse_error
+    alias on_alias_error on_parse_error
+    alias on_assign_error on_parse_error
+    alias on_class_name_error on_parse_error
+    alias on_param_error on_parse_error
+  end
+
+  # Match Rails' method context so layout yield expressions are valid.
+  # None of the backends execute the template.
   def self.syntax_error(source)
     ruby_src = ActionView::Template::Handlers::ERB::Erubi.new(source).src
-    RubyVM::InstructionSequence.compile("def __rails_erb_check_template__\n#{ruby_src}\nend")
+    wrapped_src = "def __rails_erb_check_template__;#{ruby_src}\nend"
+    if defined?(RubyVM::InstructionSequence)
+      RubyVM::InstructionSequence.compile(wrapped_src, "(erb)", "(erb)", 1)
+    elsif defined?(JRUBY_VERSION)
+      JRuby.compile(wrapped_src, "(erb)")
+    else
+      SyntaxParser.new(wrapped_src, "(erb)", 1).parse
+    end
     nil
   rescue SyntaxError => ex
     ex
